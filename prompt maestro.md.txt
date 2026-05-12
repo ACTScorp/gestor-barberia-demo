@@ -1,0 +1,344 @@
+# MASTER PROMPT — Sistema Gestor de Barberías (Demo)
+
+## CONTEXTO Y ROL
+
+Sos un **desarrollador full-stack senior** con expertise en Next.js 15, TypeScript, Supabase y Shadcn UI. Vas a construir un **sistema gestor de barberías para demo** end-to-end: desde el schema de base de datos hasta la UI funcional, listo para deploy en Vercel.
+
+El objetivo es entregar un sistema **funcionalmente completo** donde toda la lógica de backend, base de datos, queries, server actions y flujos de datos estén operativos. **El diseño es deliberadamente básico y neutral** porque será reemplazado en una fase posterior por un sistema de diseño custom (claude-design). No invertir esfuerzo en estética avanzada — sí en estructura limpia y reemplazable.
+
+---
+
+## REGLAS CRÍTICAS DE EJECUCIÓN — LEER ANTES DE EMPEZAR
+
+1. **OPERAR EN MODO PLAN**: Antes de escribir o modificar cualquier archivo, presentá el plan completo dividido por fases. Esperá aprobación explícita antes de ejecutar cada fase. Workflow: `audit → plan → execute → approve` por fase.
+
+2. **PROHIBIDO** usar las skills/herramientas `superpowers` y `gsd`. Trabajá únicamente con las **funciones nativas de Claude Code**: filesystem (read/write/edit), bash, y el **MCP de Supabase** que está conectado.
+
+3. **MCP de Supabase**: Usalo para todas las operaciones de base de datos (crear tablas, ejecutar migraciones, insertar seed data, generar tipos TypeScript). No escribas SQL en archivos sueltos para correr manualmente — ejecutalo directo vía MCP.
+
+4. **Aprobación entre fases**: Al terminar cada fase, mostrá un resumen de lo hecho + diff de archivos clave + qué se valida en esa fase. No avances a la siguiente sin confirmación.
+
+5. **Sin autenticación**: Es una demo. No instalar Clerk, NextAuth, Supabase Auth ni ningún sistema de login. Las rutas son públicas.
+
+6. **Single-tenant / single-user**: Una sola barbería, un solo rol implícito (owner). No hace falta tabla de users ni ownership. La barbería es una `barbershop` con `id = 1` (o un UUID fijo seedeado).
+
+---
+
+## STACK TÉCNICO (NO NEGOCIABLE)
+
+- **Next.js 15** con **App Router** y **React Server Components** por default
+- **TypeScript estricto**: prohibido `any`, `unknown` solo cuando es justificado, types generados desde Supabase
+- **Tailwind CSS** + **Shadcn UI** (instalación estándar, sin custom theming en esta fase)
+- **Supabase** (PostgreSQL): cliente server-side con `service_role` para queries de servidor, cliente browser solo si hace falta interactividad puntual
+- **Server Actions** para mutaciones (no API routes salvo que sea estrictamente necesario)
+- **Logos oficiales de redes sociales**: instalar `@icons-pack/react-simple-icons` para Instagram, WhatsApp, Messenger, TikTok y Google Calendar con sus colores y formas oficiales
+- **Validación**: `zod` para schemas de inputs en forms y server actions
+- **Fechas**: `date-fns` (locale `es`)
+- **Deploy target**: Vercel
+
+---
+
+## REGLAS DE CÓDIGO (APLICAN A TODO)
+
+- Prohibido `any` en TypeScript. Usar tipos generados desde Supabase (`supabase gen types typescript`).
+- Preferir `maybeSingle()` sobre `single()` en queries de Supabase para evitar throws en filas no encontradas.
+- Separar claramente `createServerClient` (con service_role) de `createBrowserClient` (anon key) en archivos distintos: `lib/supabase/server.ts` y `lib/supabase/client.ts`.
+- Variables de entorno: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`.
+- Componentes en `app/` para rutas, `components/` para reutilizables, `components/ui/` para Shadcn.
+- Server Components por default. Marcar `"use client"` solo cuando hay interactividad real (forms, modals, state).
+- Naming en inglés para código (variables, funciones, tablas, archivos), pero **toda la copy de la UI en español rioplatense neutro**.
+- Diseño con clases Tailwind básicas y componentes Shadcn sin modificar. No agregar gradientes, animaciones custom, glows, etc. — eso queda para la Fase de claude-design.
+
+---
+
+## ARQUITECTURA GENERAL
+
+```
+app/
+├── layout.tsx                    # Layout raíz con Sidebar
+├── page.tsx                      # Redirect a /dashboard
+├── dashboard/
+│   └── page.tsx                  # Métricas
+├── agente/
+│   ├── page.tsx                  # Personalización (wizard)
+│   └── prompt/
+│       └── page.tsx              # Editor de prompt
+├── conversaciones/
+│   ├── page.tsx                  # Lista de chats
+│   └── [conversationId]/
+│       └── page.tsx              # Chat individual
+├── agenda/
+│   └── page.tsx                  # Vista semanal con modal
+└── configuracion/
+    └── page.tsx                  # Conexiones simuladas
+
+components/
+├── ui/                           # Shadcn
+├── sidebar.tsx                   # Navegación principal
+├── platform-icon.tsx             # Logos oficiales
+├── dashboard/
+├── agente/
+├── conversaciones/
+├── agenda/
+└── configuracion/
+
+lib/
+├── supabase/
+│   ├── server.ts                 # createServerClient
+│   ├── client.ts                 # createBrowserClient
+│   └── types.ts                  # types generados
+├── actions/                      # Server Actions
+└── utils.ts
+
+types/
+└── database.ts                   # types generados de Supabase
+```
+
+---
+
+## SCHEMA DE BASE DE DATOS
+
+Crear estas tablas vía MCP de Supabase. **No usar RLS** (es demo sin auth) — dejar las tablas con permisos abiertos para `anon` y `service_role`. Si Supabase lo requiere por default, crear políticas permisivas (`USING (true)`).
+
+### `barbershop` (1 fila)
+- `id` uuid PK default `gen_random_uuid()`
+- `name` text not null
+- `address` text
+- `phone` text
+- `email` text
+- `timezone` text default `'America/Montevideo'`
+- `created_at` timestamptz default `now()`
+
+### `services`
+- `id` uuid PK
+- `name` text not null (ej: "Corte clásico")
+- `description` text
+- `duration_minutes` int not null (ej: 30, 45, 60)
+- `price` numeric(10,2) not null
+- `is_active` boolean default `true`
+- `created_at` timestamptz default `now()`
+
+### `leads`
+- `id` uuid PK
+- `name` text not null
+- `phone` text
+- `email` text
+- `notes` text
+- `source_platform` text (enum-like: `instagram`, `whatsapp`, `messenger`, `tiktok`, `walk_in`)
+- `created_at` timestamptz default `now()`
+
+### `appointments`
+- `id` uuid PK
+- `lead_id` uuid FK → `leads.id`
+- `service_id` uuid FK → `services.id`
+- `start_at` timestamptz not null
+- `end_at` timestamptz not null
+- `status` text default `'confirmed'` (enum-like: `pending`, `confirmed`, `completed`, `cancelled`, `no_show`)
+- `notes` text
+- `created_at` timestamptz default `now()`
+
+### `conversations`
+- `id` uuid PK
+- `lead_id` uuid FK → `leads.id`
+- `platform` text not null (`instagram`, `whatsapp`, `messenger`, `tiktok`)
+- `external_thread_id` text (simulado, ej: `ig_thread_xxx`)
+- `last_message_at` timestamptz
+- `unread_count` int default `0`
+- `created_at` timestamptz default `now()`
+
+### `messages`
+- `id` uuid PK
+- `conversation_id` uuid FK → `conversations.id` (on delete cascade)
+- `sender` text not null (`lead` o `agent`)
+- `content` text not null
+- `sent_at` timestamptz not null
+- `created_at` timestamptz default `now()`
+
+**Regla de seed crítica**: el último mensaje de cada conversación (el de `sent_at` más reciente) debe tener `sender = 'agent'`. Esto significa que el agente siempre fue el último en responder.
+
+### `ai_agent_config` (1 fila)
+- `id` uuid PK
+- `agent_name` text default `'Asistente'`
+- `personality` text default `'amigable'` (opciones: `formal`, `casual`, `amigable`, `profesional`)
+- `tone` text default `'cercano'` (opciones: `entusiasta`, `calmo`, `divertido`, `serio`, `cercano`)
+- `language` text default `'es'`
+- `greeting` text default `'¡Hola! ¿En qué te puedo ayudar?'`
+- `system_prompt` text (prompt completo editable, default con un prompt base coherente para una barbería)
+- `is_active` boolean default `true`
+- `updated_at` timestamptz default `now()`
+
+### `social_connections`
+- `id` uuid PK
+- `platform` text not null unique (`instagram`, `whatsapp`, `messenger`, `tiktok`, `google_calendar`)
+- `is_connected` boolean default `true`
+- `display_name` text (ej: "@barberiaXYZ", "+598 99 123 456")
+- `connected_at` timestamptz
+- `metadata` jsonb default `'{}'::jsonb`
+
+---
+
+## FASES DE IMPLEMENTACIÓN
+
+> **Importante**: presentá el plan completo PRIMERO. Una vez aprobado, ejecutá fase por fase con confirmación entre cada una.
+
+### FASE 0 — Setup del proyecto
+- Inicializar Next.js 15 con App Router, TypeScript, Tailwind, ESLint
+- Instalar: `@supabase/supabase-js`, `@supabase/ssr`, `zod`, `date-fns`, `@icons-pack/react-simple-icons`, `lucide-react`
+- Inicializar Shadcn UI con configuración default (slate + neutral)
+- Instalar componentes Shadcn que vamos a usar: `button`, `card`, `input`, `textarea`, `select`, `sheet`, `dialog`, `tabs`, `badge`, `avatar`, `separator`, `label`, `switch`, `form`
+- Crear estructura de carpetas (ver Arquitectura General)
+- Crear `.env.local` template con las 3 vars de Supabase
+- Configurar `lib/supabase/server.ts` y `lib/supabase/client.ts`
+
+**Validación**: `npm run dev` arranca sin errores en `http://localhost:3000`.
+
+### FASE 1 — Base de datos vía MCP de Supabase
+- Crear las 8 tablas según el schema definido arriba, con sus FKs e índices apropiados
+- Agregar índices en: `appointments.start_at`, `messages.conversation_id`, `messages.sent_at`, `conversations.last_message_at`
+- Configurar políticas permisivas (sin RLS funcional) para que las queries anon funcionen
+- Generar types TypeScript con el MCP y guardarlos en `types/database.ts`
+
+**Validación**: las 8 tablas existen en Supabase, los types están generados, `lib/supabase/server.ts` puede tipar queries correctamente.
+
+### FASE 2 — Seed data realista vía MCP de Supabase
+Insertar:
+- **1 barbería**: nombre coherente (ej: "Barbería Capital"), dirección en Montevideo, teléfono uruguayo
+- **6 servicios**: corte clásico (30min, $600), corte degradado (45min, $800), barba (20min, $400), corte + barba (60min, $1100), arreglo de cejas (15min, $200), tinte (60min, $1500). Precios en pesos uruguayos.
+- **18 leads** con nombres latinos realistas, mix de teléfonos uy/ar, distribuidos entre las 4 plataformas
+- **35 conversaciones** distribuidas: ~10 IG, ~12 WhatsApp, ~8 Messenger, ~5 TikTok
+- **~250 mensajes** distribuidos entre las conversaciones (entre 4 y 12 mensajes por chat). Contenido realista de consultas a barbería: "¿Tenés hora para hoy?", "¿Cuánto sale el corte degradado?", "Querría agendar para el sábado a la tarde", etc. **Regla obligatoria**: el último mensaje cronológico de cada conversación debe tener `sender = 'agent'` con una respuesta coherente al mensaje anterior del lead.
+- **55 appointments**: 8 para hoy, ~25 distribuidos en los próximos 6 días (cubriendo lunes a sábado, horarios entre 9:00 y 20:00 en slots de 30min), ~22 históricos en las últimas 4 semanas con status mix (`completed`, `cancelled`, `no_show`)
+- **1 ai_agent_config** con prompt default robusto en español orientado a barbería
+- **5 social_connections**: Instagram, WhatsApp, Messenger, TikTok, Google Calendar — todas con `is_connected = true` y display_name realista
+
+**Validación**: queries SELECT muestran los conteos esperados; ninguna conversación termina con `sender = 'lead'`.
+
+### FASE 3 — Layout base + navegación
+- `app/layout.tsx` con sidebar fijo a la izquierda + área de contenido a la derecha
+- `components/sidebar.tsx`: 5 items de navegación (Dashboard, Agente IA, Conversaciones, Agenda, Configuración) con íconos `lucide-react` simples
+- Estado activo del item según `usePathname()`
+- `app/page.tsx` redirige a `/dashboard`
+- Tipografía y colores: defaults de Shadcn, sin custom
+
+**Validación**: navegación clickeable entre las 5 secciones (con páginas placeholder vacías por ahora).
+
+### FASE 4 — Dashboard con métricas
+Cards calculadas server-side desde la DB:
+- **Turnos de hoy** (count de `appointments` con `start_at` en el día actual y status `confirmed`)
+- **Turnos de la semana** (count entre lunes y sábado de la semana actual)
+- **Conversaciones activas** (count de `conversations` con `last_message_at` en últimas 7 días)
+- **Mensajes sin leer** (sum de `unread_count`)
+- **Ingresos estimados de la semana** (sum de `services.price` para appointments confirmed/completed de la semana)
+- **Top 3 servicios más solicitados** (group by sobre appointments completed del último mes)
+- **Próximo turno** (el `appointments` confirmed con `start_at` más cercano a `now()` en el futuro): mostrar nombre del lead, servicio y hora
+
+Layout: grid de 4 columnas en desktop, 2 en tablet, 1 en mobile. Server Component que hace todas las queries en paralelo con `Promise.all`.
+
+**Validación**: las 7 métricas se renderizan con datos reales del seed.
+
+### FASE 5 — Agente IA
+**Página `/agente`** — Wizard de personalización con 5 pasos (usar `Tabs` de Shadcn como pasos, o un wizard simple con state):
+1. Nombre del agente (`input` text)
+2. Personalidad (`select` con opciones)
+3. Tono (`select` con opciones)
+4. Saludo personalizado (`textarea`)
+5. Resumen + botón "Guardar"
+
+Server Action `updateAgentConfig()` que actualiza `ai_agent_config` (no insert, siempre update de la única fila). Validación con zod.
+
+**Página `/agente/prompt`** — Editor de prompt:
+- `textarea` grande (min-height ~400px) con el `system_prompt` actual
+- Botón "Restaurar default" (cargar un prompt base hardcoded)
+- Botón "Guardar"
+- Mostrar `last updated_at` en formato relativo ("hace 3 minutos")
+
+**Validación**: cambios persisten en DB, al recargar la página se ven los nuevos valores.
+
+### FASE 6 — Conversaciones
+**Página `/conversaciones`** — Lista:
+- Filtros por plataforma (chips clickeables con los 4 logos oficiales)
+- Lista de conversaciones ordenadas por `last_message_at desc`
+- Cada item: avatar (placeholder con iniciales), nombre del lead, ícono de plataforma, preview del último mensaje (truncado), tiempo relativo, badge de unread si aplica
+- Click → navega a `/conversaciones/[id]`
+
+**Página `/conversaciones/[conversationId]`** — Chat individual:
+- Header con datos del lead + ícono de plataforma
+- Lista de mensajes scrolleable, burbujas alineadas según `sender` (lead a la izquierda, agent a la derecha)
+- Estilos básicos de chat (sin gradientes, solo `bg-muted` vs `bg-primary text-primary-foreground`)
+- Footer con `input` deshabilitado y mensaje "Las respuestas las maneja el agente IA" (la demo no permite enviar mensajes manualmente)
+
+**Componente `<PlatformIcon platform="instagram" />`** que recibe el platform y devuelve el logo oficial con su color, usando `@icons-pack/react-simple-icons`.
+
+**Validación**: filtros funcionan, scroll va hasta abajo y el último mensaje siempre es del agente.
+
+### FASE 7 — Agenda
+**Página `/agenda`** — Pipeline semanal:
+- 6 columnas (Lunes a Sábado) de la semana actual
+- Cada columna: header con día y fecha, lista vertical de turnos ordenados por `start_at`
+- Cada turno: card compacta con hora, nombre del lead, servicio (con duración)
+- Selector arriba para cambiar de semana (`<` semana anterior, semana actual, semana siguiente `>`)
+- Click sobre un turno → abre `Sheet` de Shadcn (slide desde la derecha)
+
+**Modal lateral (Sheet)** del turno seleccionado:
+- Datos del lead: nombre, teléfono, email, plataforma de origen
+- Detalle del turno actual: servicio, fecha/hora, duración, precio, status
+- **Historial del lead**: lista de turnos anteriores (todos los `appointments` del mismo `lead_id` excluyendo el actual), ordenados desc, con servicio + fecha + status
+- Si el lead tiene conversación asociada: link "Ver conversación" → `/conversaciones/[id]`
+
+**Validación**: las 6 columnas se llenan con turnos del seed, el modal abre con info correcta y el historial muestra turnos pasados.
+
+### FASE 8 — Configuración
+**Página `/configuracion`**:
+- 5 cards (Instagram, WhatsApp, Messenger, TikTok, Google Calendar) con sus logos oficiales
+- Cada card: logo grande, nombre de plataforma, `display_name` actual, `Switch` de Shadcn para conectado/desconectado, fecha de conexión
+- Server Action `togglePlatformConnection(platform)` que invierte `is_connected` en la DB
+- Toda la conexión es simulada — no hay OAuth real, solo cambia el estado en la DB
+
+**Validación**: los toggles persisten al recargar, los logos oficiales se ven correctamente.
+
+### FASE 9 — Validación final + preparación deploy
+- `npm run build` corre sin errores ni warnings de TS
+- `npm run lint` pasa
+- Verificar que las 5 secciones cargan datos reales del seed sin errores 500
+- Crear `README.md` con: descripción, stack, comandos, vars de entorno requeridas, instrucciones de deploy en Vercel
+- Crear `.env.example` con las vars sin valores
+- Verificar que no haya `console.log` ni código comentado innecesario
+
+**Validación**: build exitoso, README claro, listo para `vercel deploy`.
+
+---
+
+## DEFINITION OF DONE (CHECKLIST FINAL)
+
+- [ ] Las 8 tablas existen en Supabase con sus relaciones e índices
+- [ ] Seed data poblada según especificación (cantidades exactas)
+- [ ] Último mensaje de **cada** conversación tiene `sender = 'agent'`
+- [ ] Las 5 secciones de UI cargan sin errores
+- [ ] Dashboard muestra las 7 métricas con datos reales
+- [ ] Wizard del agente IA persiste cambios
+- [ ] Editor de prompt persiste cambios y tiene botón de restaurar default
+- [ ] Conversaciones filtrables por plataforma con logos oficiales correctos
+- [ ] Chat individual muestra mensajes alineados según `sender`
+- [ ] Agenda muestra Lun-Sáb con turnos del seed, navegable entre semanas
+- [ ] Modal lateral de agenda muestra info del lead + historial
+- [ ] Configuración: 5 toggles funcionales que persisten
+- [ ] `npm run build` exitoso
+- [ ] README + .env.example listos
+- [ ] **Cero uso de `any` en el codebase**
+- [ ] **Cero referencias a Clerk, NextAuth o sistemas de auth**
+- [ ] Diseño neutro Shadcn default (sin custom theming) — preparado para reemplazo en fase posterior
+
+---
+
+## INSTRUCCIÓN FINAL
+
+Empezá presentando el **plan completo en modo plan**: enumerá las 10 fases (0 a 9), con un resumen de 2-3 líneas cada una y los archivos clave que vas a crear/modificar. **No ejecutes nada hasta que apruebe el plan**.
+
+Después de la aprobación, ejecutá fase por fase, con un resumen al cierre de cada una y esperando confirmación antes de seguir con la siguiente. Si en algún punto te encontrás con una decisión ambigua, **pará y preguntá** — no asumas.
+
+Recordatorios finales:
+- **Solo herramientas nativas de Claude Code** + **MCP de Supabase**. **No usar superpowers ni gsd**.
+- Modo plan obligatorio.
+- TypeScript estricto, sin `any`.
+- Diseño neutral, reemplazable.
+- Demo funcional > diseño bonito.
