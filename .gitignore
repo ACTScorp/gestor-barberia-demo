@@ -3,6 +3,7 @@
 # Local dev artifacts
 dev-server.log
 .mcp.json
+.claude/
 
 # dependencies
 /node_modules
@@ -43,3 +44,5 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+.vercel
